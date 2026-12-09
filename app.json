@@ -6,11 +6,6 @@
     "orientation": "portrait",
     "icon": "./assets/logoc.png",
     "userInterfaceStyle": "light",
-    "splash": {
-      "image": "./assets/fundo.jpg",
-      "resizeMode": "cover",
-      "backgroundColor": "#ffffff"
-    },
     "ios": {
       "supportsTablet": true
     },
@@ -42,7 +37,19 @@
           }
         }
       ],
-      "@react-native-community/datetimepicker"
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/fundo.png",
+          "resizeMode": "cover",
+          "backgroundColor": "#ffffff"
+        }
+      ],
+      "@react-native-community/datetimepicker",
+      "expo-secure-store",
+      "expo-status-bar",
+      "expo-font",
+      "expo-splash-screen"
     ]
   }
 }
