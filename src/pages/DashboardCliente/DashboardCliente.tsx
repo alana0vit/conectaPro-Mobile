@@ -53,8 +53,8 @@ export default function DashboardCliente() {
   const [userName, setUserName] = useState('Cliente');
 
   const userIdRef = useRef<number | null>(null);
-  const refreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const debounceRef = useRef<NodeJS.Timeout | null>(null);
+  const refreshIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const buscarMeusPedidos = async (silencioso = false) => {
     if (!userIdRef.current) return;
@@ -200,8 +200,8 @@ export default function DashboardCliente() {
 
   const handleLogout = async () => {
     await logout();
-      Toast.show({ type: 'success', text1: 'Logout realizado' });
-      navigation.reset({ index: 0, routes: [{ name: 'Home' }] });
+    Toast.show({ type: 'success', text1: 'Logout realizado' });
+    navigation.reset({ index: 0, routes: [{ name: 'Home' }] });
   };
 
   const DemandInfoBadges = ({ demanda }: { demanda: any }) => {
@@ -280,15 +280,15 @@ export default function DashboardCliente() {
             <Text style={styles.sub}>Acompanhe o status e a execução dos seus serviços em tempo real.</Text>
           </View>
           <View style={{ flexDirection: 'column', gap: 5 }}>
-          <TouchableOpacity style={styles.btnEdit} onPress={() => navigation.navigate('EditarPerfil')}>
-            <Ionicons name="person-circle-outline" size={18} color="#0066ff" />
-            <Text style={styles.btnEditText}>Editar Meu Perfil</Text>
-          </TouchableOpacity>
-           <TouchableOpacity style={styles.btnEdit} onPress={handleLogout}>
-            <Ionicons name="log-out-outline" size={20} color="#ef4444" />
-            <Text style={{ color: '#ef4444', fontWeight: '600' }}>Sair</Text>
-          </TouchableOpacity>
-          </View> 
+            <TouchableOpacity style={styles.btnEdit} onPress={() => navigation.navigate('EditarPerfil')}>
+              <Ionicons name="person-circle-outline" size={18} color="#0066ff" />
+              <Text style={styles.btnEditText}>Editar Meu Perfil</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.btnEdit} onPress={handleLogout}>
+              <Ionicons name="log-out-outline" size={20} color="#ef4444" />
+              <Text style={{ color: '#ef4444', fontWeight: '600' }}>Sair</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <TouchableOpacity style={styles.btnNewService} onPress={() => navigation.navigate('ListaProf')}>

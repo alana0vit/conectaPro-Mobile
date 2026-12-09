@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { ComponentRef, useRef } from 'react';
 import { ScrollView, StyleSheet } from 'react-native';
 import Header from '../../components/Header';
 import HeroSection from '../../components/HeroSection';
@@ -7,10 +7,10 @@ import AppPromo from '../../components/AppPromo';
 import Footer from '../../components/Footer';
 
 export default function Home() {
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const scrollToHowItWorks = () => {
-    scrollRef.current?.scrollTo({ y: 500, animated: true }); 
+    scrollRef.current?.scrollTo({ y: 500, animated: true });
   };
 
   return (

@@ -1,3 +1,4 @@
+import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
@@ -9,38 +10,81 @@ import {
   Modal,
   StyleSheet,
   ActivityIndicator,
-  Dimensions,
   Image,
+  useWindowDimensions,
 } from 'react-native';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../navigation/types';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import Toast from 'react-native-toast-message';
+import axios, { AxiosError } from 'axios';
 import api from '../../services/api';
 
-type ListaProfRouteParams = {
-  reassignDemandId?: number;
-};
-
 const INTERVALO_REFRESH = 30_000;
-const SCREEN_WIDTH = Dimensions.get('window').width;
 const GRID_PADDING = 16;
 const GRID_GAP = 12;
-const CARD_WIDTH = (SCREEN_WIDTH - GRID_PADDING * 2 - GRID_GAP) / 2;
+
+interface CategoriaItem {
+  id: number;
+  name: string;
+}
+
+interface CategoriaOpcao {
+  id: number | '';
+  name: string;
+}
+
+interface EnderecoResumo {
+  neighborhood?: string;
+  city?: string;
+}
+
+interface ProfissionalItem {
+  id: number;
+  name: string;
+  userType: string;
+  photo?: string | null;
+  rating?: number | null;
+  categories?: CategoriaItem[];
+  adresses?: EnderecoResumo[];
+  addresses?: EnderecoResumo[];
+}
+
+interface AvaliacaoItem {
+  id?: number;
+  anonymous?: boolean;
+  points: number;
+  description?: string;
+  evaluatingPerson?: {
+    name?: string;
+  } | null;
+}
+
+interface BuscaProfissionaisParams {
+  name?: string;
+  categoryId?: string;
+  latitude?: number;
+  longitude?: number;
+  radiusKm?: number;
+}
+
+interface ModalAvaliacoesState {
+  id: number;
+  nome: string;
+}
 
 const ESTRELAS_OPCOES = [
   { label: '⭐ Todas as Notas', value: 'TODOS' },
   { label: '⭐ 5 estrelas', value: '5' },
   { label: '⭐ 4.0 ou mais', value: '4PLUS' },
   { label: '⭐ 3.0 ou mais', value: '3PLUS' },
-];
+] as const;
 
-const RAIO_OPCOES = [5, 10, 20, 50];
+const RAIO_OPCOES = [5, 10, 20, 50] as const;
 
-// Função para converter ArrayBuffer para base64
-const arrayBufferToBase64 = (buffer: ArrayBuffer) => {
+const arrayBufferToBase64 = (buffer: ArrayBuffer): string => {
   let binary = '';
   const bytes = new Uint8Array(buffer);
   bytes.forEach((b) => (binary += String.fromCharCode(b)));
@@ -49,107 +93,141 @@ const arrayBufferToBase64 = (buffer: ArrayBuffer) => {
 
 export default function ListaProf() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const route = useRoute();
-  const params = route.params as ListaProfRouteParams | undefined;
-  const reassignDemandId = params?.reassignDemandId ?? null;
+  const route = useRoute<RouteProp<RootStackParamList, 'ListaProf'>>();
+  const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
+  const cardWidth = (screenWidth - GRID_PADDING * 2 - GRID_GAP) / 2;
+
+  const reassignDemandId = route.params?.reassignDemandId ?? null;
+  const initialCategoryId =
+    route.params?.categoryId != null ? String(route.params.categoryId) : '';
   const isReassign = reassignDemandId != null;
 
-  const [profissionais, setProfissionais] = useState<any[]>([]);
-  const [categorias, setCategorias] = useState<any[]>([]);
+  const [profissionais, setProfissionais] = useState<ProfissionalItem[]>([]);
+  const [categorias, setCategorias] = useState<CategoriaItem[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
-  const [categoriaSelecionada, setCategoriaSelecionada] = useState<string>('');
-  const [filtroEstrelas, setFiltroEstrelas] = useState('TODOS');
-  const [raioKm, setRaioKm] = useState(20);
+  const [categoriaSelecionada, setCategoriaSelecionada] = useState<string>(initialCategoryId);
+
+  useEffect(() => {
+    if (initialCategoryId) {
+      setCategoriaSelecionada(initialCategoryId);
+    }
+  }, [initialCategoryId]);
+
+  const [filtroEstrelas, setFiltroEstrelas] = useState<string>('TODOS');
+  const [raioKm, setRaioKm] = useState<number>(20);
   const [usandoLocalizacao, setUsandoLocalizacao] = useState(false);
-  const [coordenadas, setCoordenadas] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [coordenadas, setCoordenadas] = useState<{ latitude: number; longitude: number } | null>(
+    null
+  );
 
   const [showCategoriaPicker, setShowCategoriaPicker] = useState(false);
   const [showEstrelasPicker, setShowEstrelasPicker] = useState(false);
   const [showRaioPicker, setShowRaioPicker] = useState(false);
 
   const [loading, setLoading] = useState(true);
-  const [modalAvaliacoes, setModalAvaliacoes] = useState<any>(null);
-  const [avaliacoesData, setAvaliacoesData] = useState<any[]>([]);
+  const [modalAvaliacoes, setModalAvaliacoes] = useState<ModalAvaliacoesState | null>(null);
+  const [avaliacoesData, setAvaliacoesData] = useState<AvaliacaoItem[]>([]);
   const [carregandoAvaliacoes, setCarregandoAvaliacoes] = useState(false);
 
-  // Estados para fotos
   const [fotosBase64, setFotosBase64] = useState<Record<number, string | null>>({});
   const [fotoExpandida, setFotoExpandida] = useState<string | null>(null);
 
-  const ultimosFiltrosRef = useRef<any>({});
-  const refreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const debounceRef = useRef<NodeJS.Timeout | null>(null);
+  const ultimosFiltrosRef = useRef<BuscaProfissionaisParams>({});
+  const refreshIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const buscarProfissionais = async (filtros: any = {}) => {
-    ultimosFiltrosRef.current = filtros;
-    try {
-      setLoading(true);
-      const temFiltros = Object.values(filtros).some(
-        (v) => v !== undefined && v !== '' && v !== null
-      );
-      let response;
-      if (temFiltros) {
-        response = await api.get('/api/user/search', { params: filtros });
-      } else {
-        response = await api.get('/api/user');
+  const buscarProfissionais = useCallback(
+    async (filtros: BuscaProfissionaisParams = {}, signal?: AbortSignal) => {
+      ultimosFiltrosRef.current = filtros;
+      try {
+        setLoading(true);
+        const temFiltros = Object.values(filtros).some(
+          (v) => v !== undefined && v !== '' && v !== null
+        );
+        const response = temFiltros
+          ? await api.get<ProfissionalItem[]>('/api/user/search', {
+            params: filtros,
+            signal,
+          })
+          : await api.get<ProfissionalItem[]>('/api/user', { signal });
+
+        if (signal?.aborted) return;
+
+        const apenasProfissionais = (response.data || []).filter(
+          (u) => u.userType === 'PROFESSIONAL'
+        );
+        setProfissionais(apenasProfissionais);
+      } catch (error) {
+        if (!axios.isCancel(error) && !signal?.aborted) {
+          console.error('Erro ao buscar profissionais:', error);
+        }
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+        }
       }
-      const apenasProfissionais = (response.data || []).filter(
-        (u: any) => u.userType === 'PROFESSIONAL'
-      );
-      setProfissionais(apenasProfissionais);
-    } catch (error) {
-      console.error('Erro ao buscar profissionais:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    []
+  );
 
-  // Busca automática com debounce
-  const executarBuscaComFiltros = useCallback(() => {
-    const filtros: any = {
-      name: searchTerm || undefined,
-      categoryId: categoriaSelecionada || undefined,
-    };
-    // Se localização estiver ativa e tivermos coordenadas, inclui na busca
-    if (usandoLocalizacao && coordenadas) {
-      filtros.latitude = coordenadas.latitude;
-      filtros.longitude = coordenadas.longitude;
-      filtros.radiusKm = raioKm;
-    }
-    buscarProfissionais(filtros);
-  }, [searchTerm, categoriaSelecionada, filtroEstrelas, raioKm, usandoLocalizacao, coordenadas]);
+  const executarBuscaComFiltros = useCallback(
+    (signal?: AbortSignal) => {
+      const filtros: BuscaProfissionaisParams = {
+        name: searchTerm.trim() || undefined,
+        categoryId: categoriaSelecionada || undefined,
+      };
+      if (usandoLocalizacao && coordenadas) {
+        filtros.latitude = coordenadas.latitude;
+        filtros.longitude = coordenadas.longitude;
+        filtros.radiusKm = raioKm;
+      }
+      void buscarProfissionais(filtros, signal);
+    },
+    [searchTerm, categoriaSelecionada, raioKm, usandoLocalizacao, coordenadas, buscarProfissionais]
+  );
 
   useEffect(() => {
+    const controller = new AbortController();
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
-      executarBuscaComFiltros();
+      executarBuscaComFiltros(controller.signal);
     }, 400);
     return () => {
+      controller.abort();
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [executarBuscaComFiltros]);
 
   useEffect(() => {
-    api.get('/api/category')
-      .then(res => setCategorias(res.data || []))
+    const controller = new AbortController();
+    api
+      .get<CategoriaItem[]>('/api/category', { signal: controller.signal })
+      .then((res) => setCategorias(res.data || []))
       .catch(() => { });
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
     refreshIntervalRef.current = setInterval(() => {
-      buscarProfissionais(ultimosFiltrosRef.current);
+      void buscarProfissionais(ultimosFiltrosRef.current);
     }, INTERVALO_REFRESH);
     return () => {
       if (refreshIntervalRef.current) clearInterval(refreshIntervalRef.current);
     };
-  }, []);
+  }, [buscarProfissionais]);
 
-  // Baixa as fotos dos profissionais sempre que a lista muda
   useEffect(() => {
-    const carregarFotos = async () => {
-      const novasFotos: Record<number, string | null> = {};
-      const baseUrl = api.defaults.baseURL?.replace(/\/$/, '') || '';
+    let cancelled = false;
+    const controller = new AbortController();
 
+    const carregarFotos = async () => {
+      if (profissionais.length === 0) {
+        setFotosBase64({});
+        return;
+      }
+
+      const novasFotos: Record<number, string | null> = {};
       const promessas = profissionais.map(async (prof) => {
         if (!prof.photo) {
           novasFotos[prof.id] = null;
@@ -158,24 +236,36 @@ export default function ListaProf() {
         try {
           const imageUrl = prof.photo.startsWith('http')
             ? prof.photo
-            : `${baseUrl}/api/images/${prof.photo}`;
-          const response = await api.get(imageUrl, { responseType: 'arraybuffer' });
+            : `/api/images/${prof.photo}`;
+          const response = await api.get<ArrayBuffer>(imageUrl, {
+            responseType: 'arraybuffer',
+            signal: controller.signal,
+          });
+          if (cancelled) return;
           const base64 = arrayBufferToBase64(response.data);
-          const mimeType = response.headers['content-type'] || 'image/jpeg';
+          const mimeType =
+            (response.headers['content-type'] as string | undefined) || 'image/jpeg';
           novasFotos[prof.id] = `data:${mimeType};base64,${base64}`;
         } catch (error) {
-          console.error(`Erro ao baixar foto do profissional ${prof.id}:`, error);
-          novasFotos[prof.id] = null;
+          if (!axios.isCancel(error) && !cancelled) {
+            console.error(`Erro ao baixar foto do profissional ${prof.id}:`, error);
+            novasFotos[prof.id] = null;
+          }
         }
       });
 
       await Promise.all(promessas);
-      setFotosBase64(novasFotos);
+      if (!cancelled) {
+        setFotosBase64(novasFotos);
+      }
     };
 
-    if (profissionais.length > 0) {
-      carregarFotos();
-    }
+    void carregarFotos();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [profissionais]);
 
   const lidarComBusca = () => {
@@ -184,11 +274,9 @@ export default function ListaProf() {
 
   const alternarLocalizacao = async () => {
     if (usandoLocalizacao) {
-      // Desativa a localização
       setUsandoLocalizacao(false);
       setCoordenadas(null);
     } else {
-      // Solicita permissão e coordenadas
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== 'granted') {
@@ -201,7 +289,7 @@ export default function ListaProf() {
           longitude: loc.coords.longitude,
         });
         setUsandoLocalizacao(true);
-      } catch (error) {
+      } catch {
         Toast.show({ type: 'error', text1: 'Erro ao obter localização.' });
       }
     }
@@ -211,15 +299,19 @@ export default function ListaProf() {
     if (isReassign) {
       try {
         await api.patch(`/api/demand/${reassignDemandId}/reassign`, {
-          professionalId: professionalId,
+          professionalId,
         });
         Toast.show({ type: 'success', text1: 'Demanda reatribuída com sucesso!' });
         navigation.reset({ index: 0, routes: [{ name: 'DashboardCliente' }] });
-      } catch (error: any) {
-        Toast.show({ type: 'error', text1: 'Erro ao reatribuir chamado.' });
+      } catch (error: unknown) {
+        const axiosErr = error as AxiosError<{ message?: string }>;
+        Toast.show({
+          type: 'error',
+          text1: axiosErr.response?.data?.message || 'Erro ao reatribuir chamado.',
+        });
       }
     } else {
-      navigation.navigate('SolicServico', { profissionalId: professionalId } as any);
+      navigation.navigate('SolicServico', { profissionalId: professionalId });
     }
   };
 
@@ -227,7 +319,7 @@ export default function ListaProf() {
     setModalAvaliacoes({ id: profId, nome });
     setCarregandoAvaliacoes(true);
     try {
-      const res = await api.get(`/api/rating/user/${profId}`);
+      const res = await api.get<AvaliacaoItem[]>(`/api/rating/user/${profId}`);
       setAvaliacoesData(res.data || []);
     } catch {
       Toast.show({ type: 'error', text1: 'Erro ao carregar avaliações.' });
@@ -243,7 +335,7 @@ export default function ListaProf() {
       if (filtroEstrelas === '5') return nota >= 5.0;
       if (filtroEstrelas === '4PLUS') return nota >= 4.0;
       if (filtroEstrelas === '3PLUS') return nota >= 3.0;
-      return true; // TODOS
+      return true;
     })
     .sort((a, b) => {
       const notaA = a.rating != null ? a.rating : -1;
@@ -252,10 +344,20 @@ export default function ListaProf() {
     });
 
   const coresTopo = ['#e6f0ff', '#e6ffe6', '#fff0e6', '#f0e6ff'];
+  const opcoesCategoria: CategoriaOpcao[] = [
+    { id: '', name: 'Todas categorias' },
+    ...categorias,
+  ];
 
   return (
     <View style={styles.pagina}>
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + 24, 40) },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         <TouchableOpacity style={styles.btnVoltar} onPress={() => navigation.goBack()}>
           <Ionicons name="arrow-back" size={20} color="#007bff" />
           <Text style={styles.btnVoltarText}>Voltar</Text>
@@ -302,7 +404,8 @@ export default function ListaProf() {
               >
                 <Text style={styles.selectFiltroText} numberOfLines={1}>
                   {categoriaSelecionada
-                    ? categorias.find(c => c.id == categoriaSelecionada)?.name || 'Categoria'
+                    ? categorias.find((c) => String(c.id) === categoriaSelecionada)?.name ||
+                    'Categoria'
                     : 'Todas categorias'}
                 </Text>
                 <Ionicons name="chevron-down" size={14} color="#666" />
@@ -313,7 +416,7 @@ export default function ListaProf() {
                 onPress={() => setShowEstrelasPicker(true)}
               >
                 <Text style={styles.selectFiltroText} numberOfLines={1}>
-                  {ESTRELAS_OPCOES.find(o => o.value === filtroEstrelas)?.label || 'Estrelas'}
+                  {ESTRELAS_OPCOES.find((o) => o.value === filtroEstrelas)?.label || 'Estrelas'}
                 </Text>
                 <Ionicons name="chevron-down" size={14} color="#666" />
               </TouchableOpacity>
@@ -328,12 +431,21 @@ export default function ListaProf() {
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.btnLocalizacao, usandoLocalizacao && styles.btnLocalizacaoAtivo]}
-                  onPress={alternarLocalizacao}
+                  onPress={() => {
+                    void alternarLocalizacao();
+                  }}
                 >
                   <Ionicons name="navigate" size={14} color="#fff" />
                   <Text style={styles.btnLocalizacaoText}>
                     {usandoLocalizacao ? 'GPS ativo' : 'Perto de mim'}
                   </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.btnLocalizacao}
+                  onPress={() => navigation.navigate('MapaProf')}
+                >
+                  <Ionicons name="map" size={14} color="#fff" />
+                  <Text style={styles.btnLocalizacaoText}>Mapa de profissionais</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -348,28 +460,41 @@ export default function ListaProf() {
           {loading ? (
             <ActivityIndicator size="large" color="#0066ff" style={{ marginTop: 30 }} />
           ) : profissionaisFiltrados.length === 0 ? (
-            <Text style={styles.vazio}>Nenhum profissional encontrado para os filtros selecionados.</Text>
+            <Text style={styles.vazio}>
+              Nenhum profissional encontrado para os filtros selecionados.
+            </Text>
           ) : (
             <FlatList
               data={profissionaisFiltrados}
-              keyExtractor={(item) => item.id.toString()}
+              keyExtractor={(item) => String(item.id)}
               scrollEnabled={false}
               numColumns={2}
               columnWrapperStyle={styles.columnWrapper}
               contentContainerStyle={styles.listContent}
               renderItem={({ item, index }) => {
                 const fotoUri = fotosBase64[item.id];
-                const localizacao = item.adresses && item.adresses.length > 0
-                  ? `${item.adresses[0].neighborhood}, ${item.adresses[0].city}`
-                  : null;
+                const listaEnderecos = item.adresses || item.addresses;
+                const localizacao =
+                  listaEnderecos && listaEnderecos.length > 0
+                    ? [listaEnderecos[0].neighborhood, listaEnderecos[0].city]
+                      .filter(Boolean)
+                      .join(', ')
+                    : null;
 
                 return (
                   <TouchableOpacity
-                    style={[styles.cartao, { width: CARD_WIDTH }]}
+                    style={[styles.cartao, { width: cardWidth }]}
                     activeOpacity={0.8}
-                    onPress={() => lidarComSelecaoProfissional(item.id)}
+                    onPress={() => {
+                      void lidarComSelecaoProfissional(item.id);
+                    }}
                   >
-                    <View style={[styles.topoColorido, { backgroundColor: coresTopo[index % coresTopo.length] }]} />
+                    <View
+                      style={[
+                        styles.topoColorido,
+                        { backgroundColor: coresTopo[index % coresTopo.length] },
+                      ]}
+                    />
                     <View style={styles.corpoCartao}>
                       <TouchableOpacity
                         onPress={() => fotoUri && setFotoExpandida(fotoUri)}
@@ -386,17 +511,20 @@ export default function ListaProf() {
                         </View>
                       </TouchableOpacity>
 
-                      <Text style={styles.nome} numberOfLines={1}>{item.name}</Text>
+                      <Text style={styles.nome} numberOfLines={1}>
+                        {item.name}
+                      </Text>
 
-                      {localizacao && (
+                      {localizacao ? (
                         <Text style={styles.localizacao} numberOfLines={1}>
-                          <Ionicons name="location-outline" size={10} color="#64748b" /> {localizacao}
+                          <Ionicons name="location-outline" size={10} color="#64748b" />{' '}
+                          {localizacao}
                         </Text>
-                      )}
+                      ) : null}
 
                       {item.categories && item.categories.length > 0 ? (
                         <Text style={styles.especialidade} numberOfLines={1}>
-                          {item.categories.map((c: any) => c.name).join(' • ')}
+                          {item.categories.map((c) => c.name).join(' • ')}
                         </Text>
                       ) : (
                         <Text style={styles.especialidadeVazia}>Especialidade não informada</Text>
@@ -415,7 +543,9 @@ export default function ListaProf() {
 
                       <TouchableOpacity
                         style={styles.btnVerAvaliacoes}
-                        onPress={() => abrirModalAvaliacoes(item.id, item.name)}
+                        onPress={() => {
+                          void abrirModalAvaliacoes(item.id, item.name);
+                        }}
                       >
                         <Ionicons name="chatbubbles-outline" size={14} color="#3b82f6" />
                         <Text style={styles.btnVerAvaliacoesText}>Ver avaliações</Text>
@@ -423,7 +553,9 @@ export default function ListaProf() {
 
                       <TouchableOpacity
                         style={[styles.btnCard, isReassign && styles.btnReatribuir]}
-                        onPress={() => lidarComSelecaoProfissional(item.id)}
+                        onPress={() => {
+                          void lidarComSelecaoProfissional(item.id);
+                        }}
                       >
                         <Text style={[styles.btnCardText, isReassign && { color: '#fff' }]}>
                           {isReassign ? 'Reatribuir a Este' : 'Solicitar Serviço'}
@@ -439,28 +571,39 @@ export default function ListaProf() {
       </ScrollView>
 
       {/* Modal Categoria */}
-      <Modal visible={showCategoriaPicker} transparent animationType="slide">
+      <Modal
+        visible={showCategoriaPicker}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowCategoriaPicker(false)}
+      >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
             <Text style={styles.modalTitle}>Selecionar Categoria</Text>
             <FlatList
-              data={[{ id: '', name: 'Todas categorias' }, ...categorias]}
-              keyExtractor={(item) => item.id.toString()}
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  style={[styles.modalItem, categoriaSelecionada == item.id.toString() && styles.modalItemAtivo]}
-                  onPress={() => {
-                    setCategoriaSelecionada(item.id.toString());
-                    setShowCategoriaPicker(false);
-                  }}
-                >
-                  <Text style={[styles.modalItemText, categoriaSelecionada == item.id.toString() && { color: '#fff' }]}>
-                    {item.name}
-                  </Text>
-                </TouchableOpacity>
-              )}
+              data={opcoesCategoria}
+              keyExtractor={(item) => String(item.id)}
+              renderItem={({ item }) => {
+                const selecionado = categoriaSelecionada === String(item.id);
+                return (
+                  <TouchableOpacity
+                    style={[styles.modalItem, selecionado && styles.modalItemAtivo]}
+                    onPress={() => {
+                      setCategoriaSelecionada(String(item.id));
+                      setShowCategoriaPicker(false);
+                    }}
+                  >
+                    <Text style={[styles.modalItemText, selecionado && { color: '#fff' }]}>
+                      {item.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              }}
             />
-            <TouchableOpacity style={styles.btnFecharModal} onPress={() => setShowCategoriaPicker(false)}>
+            <TouchableOpacity
+              style={styles.btnFecharModal}
+              onPress={() => setShowCategoriaPicker(false)}
+            >
               <Text style={{ color: '#666' }}>Cancelar</Text>
             </TouchableOpacity>
           </View>
@@ -468,9 +611,14 @@ export default function ListaProf() {
       </Modal>
 
       {/* Modal Estrelas */}
-      <Modal visible={showEstrelasPicker} transparent animationType="slide">
+      <Modal
+        visible={showEstrelasPicker}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowEstrelasPicker(false)}
+      >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
             <Text style={styles.modalTitle}>Filtrar por Avaliação</Text>
             {ESTRELAS_OPCOES.map((op) => (
               <TouchableOpacity
@@ -481,12 +629,20 @@ export default function ListaProf() {
                   setShowEstrelasPicker(false);
                 }}
               >
-                <Text style={[styles.modalItemText, filtroEstrelas === op.value && { color: '#fff' }]}>
+                <Text
+                  style={[
+                    styles.modalItemText,
+                    filtroEstrelas === op.value && { color: '#fff' },
+                  ]}
+                >
                   {op.label}
                 </Text>
               </TouchableOpacity>
             ))}
-            <TouchableOpacity style={styles.btnFecharModal} onPress={() => setShowEstrelasPicker(false)}>
+            <TouchableOpacity
+              style={styles.btnFecharModal}
+              onPress={() => setShowEstrelasPicker(false)}
+            >
               <Text style={{ color: '#666' }}>Cancelar</Text>
             </TouchableOpacity>
           </View>
@@ -494,9 +650,14 @@ export default function ListaProf() {
       </Modal>
 
       {/* Modal Raio */}
-      <Modal visible={showRaioPicker} transparent animationType="slide">
+      <Modal
+        visible={showRaioPicker}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowRaioPicker(false)}
+      >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
             <Text style={styles.modalTitle}>Raio de Busca</Text>
             {RAIO_OPCOES.map((r) => (
               <TouchableOpacity
@@ -512,7 +673,10 @@ export default function ListaProf() {
                 </Text>
               </TouchableOpacity>
             ))}
-            <TouchableOpacity style={styles.btnFecharModal} onPress={() => setShowRaioPicker(false)}>
+            <TouchableOpacity
+              style={styles.btnFecharModal}
+              onPress={() => setShowRaioPicker(false)}
+            >
               <Text style={{ color: '#666' }}>Cancelar</Text>
             </TouchableOpacity>
           </View>
@@ -520,8 +684,13 @@ export default function ListaProf() {
       </Modal>
 
       {/* Modal Avaliações */}
-      <Modal visible={!!modalAvaliacoes} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
+      <Modal
+        visible={!!modalAvaliacoes}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModalAvaliacoes(null)}
+      >
+        <View style={styles.modalOverlayCenter}>
           <View style={styles.avaliacoesModalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Avaliações de {modalAvaliacoes?.nome}</Text>
@@ -538,7 +707,7 @@ export default function ListaProf() {
             ) : (
               <FlatList
                 data={avaliacoesData}
-                keyExtractor={(item, idx) => idx.toString()}
+                keyExtractor={(item, idx) => String(item.id ?? idx)}
                 style={{ maxHeight: 300 }}
                 renderItem={({ item }) => (
                   <View style={styles.avaliacaoItem}>
@@ -548,7 +717,7 @@ export default function ListaProf() {
                         {item.anonymous ? 'Anônimo' : item.evaluatingPerson?.name || 'Cliente'}
                       </Text>
                       <View style={styles.avaliacaoItemEstrelas}>
-                        {[1, 2, 3, 4, 5].map(s => (
+                        {[1, 2, 3, 4, 5].map((s) => (
                           <Ionicons
                             key={s}
                             name="star"
@@ -570,14 +739,26 @@ export default function ListaProf() {
       </Modal>
 
       {/* Modal Foto Expandida */}
-      <Modal visible={!!fotoExpandida} transparent={false} animationType="fade" onRequestClose={() => setFotoExpandida(null)}>
+      <Modal
+        visible={!!fotoExpandida}
+        transparent={false}
+        animationType="fade"
+        onRequestClose={() => setFotoExpandida(null)}
+      >
         <View style={styles.modalFotoContainer}>
-          <TouchableOpacity style={styles.fecharFotoBtn} onPress={() => setFotoExpandida(null)}>
+          <TouchableOpacity
+            style={[styles.fecharFotoBtn, { top: Math.max(insets.top + 12, 50) }]}
+            onPress={() => setFotoExpandida(null)}
+          >
             <Ionicons name="close" size={30} color="#fff" />
           </TouchableOpacity>
-          {fotoExpandida && (
-            <Image source={{ uri: fotoExpandida }} style={styles.fotoExpandidaImg} resizeMode="contain" />
-          )}
+          {fotoExpandida ? (
+            <Image
+              source={{ uri: fotoExpandida }}
+              style={styles.fotoExpandidaImg}
+              resizeMode="contain"
+            />
+          ) : null}
         </View>
       </Modal>
     </View>
@@ -679,7 +860,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   selectFiltroTextSmall: { fontSize: 13, color: '#333' },
-  localizacaoContainer: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  localizacaoContainer: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   btnLocalizacao: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -690,7 +871,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   btnLocalizacaoAtivo: {
-    backgroundColor: '#0066ff',
+    backgroundColor: '#059669',
   },
   btnLocalizacaoText: { color: '#fff', fontWeight: '500', fontSize: 13 },
   conteudoGrade: { paddingHorizontal: GRID_PADDING, paddingTop: 10, backgroundColor: '#fcfcfc' },
@@ -766,6 +947,11 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.4)',
     justifyContent: 'flex-end',
+  },
+  modalOverlayCenter: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    justifyContent: 'center',
   },
   modalContent: {
     backgroundColor: '#fff',
