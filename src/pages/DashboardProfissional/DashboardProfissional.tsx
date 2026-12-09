@@ -14,7 +14,7 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 import api from '../../services/api';
-import { getUserId, logout} from '../../services/auth';
+import { getUserId, logout } from '../../services/auth';
 
 const INTERVALO_REFRESH = 30_000;
 
@@ -46,8 +46,8 @@ export default function DashboardProfissional() {
   const [dadosPerfil, setDadosPerfil] = useState<any>(null);
   const [userName, setUserName] = useState('Profissional');
   const userIdRef = useRef<number | null>(null);
-  const refreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const debounceRef = useRef<NodeJS.Timeout | null>(null);
+  const refreshIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const buscarPedidos = async (silencioso = false) => {
     if (!userIdRef.current) return null;
@@ -118,8 +118,8 @@ export default function DashboardProfissional() {
 
   const handleLogout = async () => {
     await logout();
-      Toast.show({ type: 'success', text1: 'Logout realizado' });
-      navigation.reset({ index: 0, routes: [{ name: 'Home' }] });
+    Toast.show({ type: 'success', text1: 'Logout realizado' });
+    navigation.reset({ index: 0, routes: [{ name: 'Home' }] });
   };
 
   const contagem = (statusAlvo: string) =>
@@ -223,47 +223,48 @@ export default function DashboardProfissional() {
                       : "Sem avaliação"}
                   </Text>
                 </View>
-                <View style={{flexDirection: "row", alignItems: "center", gap: 10, marginTop: 5}}>
-                {dadosPerfil.verified && (
-                  <View style={{flexDirection: "row", gap: 4, backgroundColor: "#EAF3FF", padding: 6, alignItems: "center", borderRadius: 10, justifyContent: "center", margin: 3
-                  }}>
-                    <Text style={{color: "#2563eb", fontWeight: "bold",fontSize: 13}}>{dadosPerfil.activePlanName || "Verificado"}</Text>
-                    <Ionicons
-                      name="checkmark-circle"
-                      size={13}
-                      color="#2563eb"
-                    />
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 5 }}>
+                  {dadosPerfil.verified && (
+                    <View style={{
+                      flexDirection: "row", gap: 4, backgroundColor: "#EAF3FF", padding: 6, alignItems: "center", borderRadius: 10, justifyContent: "center", margin: 3
+                    }}>
+                      <Text style={{ color: "#2563eb", fontWeight: "bold", fontSize: 13 }}>{dadosPerfil.activePlanName || "Verificado"}</Text>
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={13}
+                        color="#2563eb"
+                      />
+                    </View>
+                  )}
+                  <View style={{ backgroundColor: "#000", padding: 6, borderRadius: 10, alignItems: "center", justifyContent: "center", margin: 3 }}>
+                    <TouchableOpacity
+                      onPress={() => navigation.navigate("Planos")}
+                      style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+                    >
+                      <Ionicons
+                        name="diamond"
+                        size={13}
+                        color="#fff"
+                      />
+                      <Text style={{ color: "#fff", fontWeight: "bold", fontSize: 13 }}>
+                        {dadosPerfil.verified ? "Gerenciar plano" : "Ver planos"}
+                      </Text>
+
+                    </TouchableOpacity>
                   </View>
-                )}
-                <View style={{ backgroundColor: "#000", padding: 6, borderRadius: 10, alignItems: "center", justifyContent: "center", margin: 3 }}>
-                  <TouchableOpacity
-                    onPress={() => navigation.navigate("Planos")}
-                    style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
-                  >
-                    <Ionicons
-                      name="diamond"
-                      size={13}
-                      color="#fff"
-                    />
-                    <Text style={{color: "#fff", fontWeight: "bold", fontSize: 13}}>
-                      {dadosPerfil.verified ? "Gerenciar plano" : "Ver planos"}
-                    </Text>
-                    
-                  </TouchableOpacity>
-                </View>
                 </View>
               </View>
             )}
           </View>
           <View style={{ flexDirection: 'column', gap: 5 }}>
             <TouchableOpacity style={styles.btnAjustes} onPress={() => navigation.navigate('EditarPerfil')}>
-            <Ionicons name="settings-outline" size={18} color="#3b82f6" />
-            <Text style={styles.btnAjustesText}>Ajustes</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={handleLogout} style={styles.btnAjustes}>
-            <Ionicons name="log-out-outline" size={20} color="#ef4444" />
-            <Text style={{ color: '#ef4444', fontWeight: '600' }}>Sair</Text>
-          </TouchableOpacity>
+              <Ionicons name="settings-outline" size={18} color="#3b82f6" />
+              <Text style={styles.btnAjustesText}>Ajustes</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={handleLogout} style={styles.btnAjustes}>
+              <Ionicons name="log-out-outline" size={20} color="#ef4444" />
+              <Text style={{ color: '#ef4444', fontWeight: '600' }}>Sair</Text>
+            </TouchableOpacity>
           </View>
         </View>
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { ComponentRef, useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useChat, LIMITE_MENSAGEM, getChatConfig } from '../chat/useChatHook';
 import { resolveCategoryId } from '../services/chat';
@@ -20,10 +21,12 @@ import { navigationRef } from '../navigation/navigationRef';
 type Props = { onClose: () => void; userType: UserType };
 
 export function ChatPanel({ onClose, userType }: Props) {
+  const insets = useSafeAreaInsets();
   const { mensagens, enviando, enviar, recomecar } = useChat(userType);
   const cfg = getChatConfig(userType);
   const [texto, setTexto] = useState('');
-  const scrollRef = useRef<ScrollView>(null);
+  const [navegandoCategoria, setNavegandoCategoria] = useState(false);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const scrollToEnd = useCallback(() => {
     requestAnimationFrame(() =>
@@ -36,18 +39,30 @@ export function ChatPanel({ onClose, userType }: Props) {
   }, [mensagens, enviando, scrollToEnd]);
 
   const irParaCategoria = async (nome: string) => {
-    const categoryId = await resolveCategoryId(nome);
-    onClose();
-    if (!navigationRef.isReady()) return;
-    // Requer que ListaProf aceite { categoryId?: string } em RootStackParamList
-    navigationRef.navigate(
-      'ListaProf',
-      categoryId ? { categoryId: String(categoryId) } : undefined
-    );
+    if (navegandoCategoria) return;
+    setNavegandoCategoria(true);
+    try {
+      const categoryId = await resolveCategoryId(nome);
+      onClose();
+      if (!navigationRef.isReady()) return;
+      navigationRef.navigate(
+        'ListaProf',
+        categoryId ? { categoryId: String(categoryId) } : undefined
+      );
+    } catch (error) {
+      console.error('Erro ao resolver categoria no chat:', error);
+      onClose();
+      if (navigationRef.isReady()) {
+        navigationRef.navigate('ListaProf', undefined);
+      }
+    } finally {
+      setNavegandoCategoria(false);
+    }
   };
 
   const submeter = () => {
-    const t = texto;
+    const t = texto.trim();
+    if (!t || enviando) return;
     setTexto('');
     enviar(t);
   };
@@ -60,8 +75,8 @@ export function ChatPanel({ onClose, userType }: Props) {
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={styles.kav}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      style={[styles.kav, { paddingBottom: Math.max(insets.bottom, 10) }]}
     >
       <View style={styles.panel}>
         {/* Header */}
@@ -107,7 +122,7 @@ export function ChatPanel({ onClose, userType }: Props) {
         >
           {mensagens.map((m, i) => (
             <MessageBubble
-              key={i}
+              key={'id' in m && m.id != null ? String(m.id) : `msg-${i}`}
               message={m}
               userType={userType}
               onCategoriaPress={irParaCategoria}
