@@ -16,6 +16,13 @@ import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 import api from '../../services/api';
 import { getUserId, logout } from '../../services/auth';
+import {
+  contatoLiberado,
+  DemandaChatResumo,
+  obterNomeOutraParte,
+} from '../../chat/demandChatTypes';
+import { useDemandChatNotificacoes } from '../../chat/useDemandChatNotificacoes';
+import { DemandChatModal } from '../../components/DemandChatModal';
 
 const INTERVALO_REFRESH = 30_000;
 
@@ -51,10 +58,17 @@ export default function DashboardCliente() {
   const [enviandoAvaliacao, setEnviandoAvaliacao] = useState(false);
   const [avaliacoes, setAvaliacoes] = useState<Record<number, number>>({});
   const [userName, setUserName] = useState('Cliente');
+  const [usuarioId, setUsuarioId] = useState<number | null>(null);
+  const [chatDemanda, setChatDemanda] = useState<DemandaChatResumo | null>(null);
 
   const userIdRef = useRef<number | null>(null);
   const refreshIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const { naoLidas, marcarLidas, sincronizarComDemandas } = useDemandChatNotificacoes(
+    usuarioId,
+    chatDemanda?.id
+  );
 
   const buscarMeusPedidos = async (silencioso = false) => {
     if (!userIdRef.current) return;
@@ -69,8 +83,9 @@ export default function DashboardCliente() {
         })
         .sort((a: any, b: any) => (b.id || 0) - (a.id || 0));
       setPedidos(meus);
+      sincronizarComDemandas(meus);
     } catch (err) {
-      console.error("Erro ao carregar demandas:", err);
+      console.error('Erro ao carregar demandas:', err);
       if (!silencioso) Toast.show({ type: 'error', text1: 'Erro ao carregar os seus serviços.' });
     } finally {
       if (!silencioso) setLoading(false);
@@ -90,7 +105,7 @@ export default function DashboardCliente() {
       });
       setAvaliacoes(mapa);
     } catch (err) {
-      console.error("Erro ao carregar avaliações:", err);
+      console.error('Erro ao carregar avaliações:', err);
     }
   };
 
@@ -105,11 +120,13 @@ export default function DashboardCliente() {
     useCallback(() => {
       (async () => {
         const userId = await getUserId();
-        userIdRef.current = Number(userId);
+        const uid = userId ? Number(userId) : null;
+        userIdRef.current = uid;
+        setUsuarioId(uid);
         try {
-          const res = await api.get(`/api/user/${userId}`);
+          const res = await api.get(`/api/user/${uid}`);
           setUserName(res.data.name);
-        } catch (e) {
+        } catch {
           setUserName('Cliente');
         }
         buscarMeusPedidos();
@@ -120,7 +137,7 @@ export default function DashboardCliente() {
   );
 
   useEffect(() => {
-    if (!userIdRef.current) return;
+    if (!usuarioId) return;
     refreshIntervalRef.current = setInterval(() => {
       buscarMeusPedidos(true);
       buscarAvaliacoes();
@@ -128,12 +145,14 @@ export default function DashboardCliente() {
     return () => {
       if (refreshIntervalRef.current) clearInterval(refreshIntervalRef.current);
     };
-  }, []);
+  }, [usuarioId]);
 
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => { }, 300);
-    return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
   }, [buscaTexto]);
 
   const enviarAvaliacaoSistema = async () => {
@@ -186,7 +205,10 @@ export default function DashboardCliente() {
   const pendentes = pedidos.filter(p => String(p.demandStatus || '').toUpperCase() === 'ABERTO').length;
   const aguardandoPagamento = pedidos.filter(p => String(p.demandStatus || '').toUpperCase() === 'AGUARDANDO_PAGAMENTO').length;
   const emAndamento = pedidos.filter(p => String(p.demandStatus || '').toUpperCase() === 'AGUARDANDO').length;
-  const finalizados = pedidos.filter(p => { const s = String(p.demandStatus || '').toUpperCase(); return s === 'FECHADO' || s === 'REJEITADO'; }).length;
+  const finalizados = pedidos.filter(p => {
+    const s = String(p.demandStatus || '').toUpperCase();
+    return s === 'FECHADO' || s === 'REJEITADO';
+  }).length;
 
   const getStatusPill = (status: string) => {
     const s = String(status).toUpperCase();
@@ -243,13 +265,17 @@ export default function DashboardCliente() {
       return (
         <View style={styles.fotoIndicatorRow}>
           <Ionicons name="images-outline" size={14} color="#0066ff" />
-          <Text style={styles.fotoIndicatorText}>{fotos.length} foto{fotos.length > 1 ? 's' : ''}</Text>
+          <Text style={styles.fotoIndicatorText}>
+            {fotos.length} foto{fotos.length > 1 ? 's' : ''}
+          </Text>
         </View>
       );
     }
     return (
       <View style={styles.fotoGaleria}>
-        <Text style={styles.fotoGaleriaTitulo}><Ionicons name="images-outline" size={14} color="#0066ff" /> Fotos anexadas ({fotos.length})</Text>
+        <Text style={styles.fotoGaleriaTitulo}>
+          <Ionicons name="images-outline" size={14} color="#0066ff" /> Fotos anexadas ({fotos.length})
+        </Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.fotoScroll}>
           {fotos.map((url: string, idx: number) => (
             <Image key={idx} source={{ uri: url }} style={styles.fotoImage} resizeMode="cover" />
@@ -276,7 +302,9 @@ export default function DashboardCliente() {
       >
         <View style={styles.banner}>
           <View style={styles.bannerTextContainer}>
-            <Text style={styles.welcome}>Olá, <Text style={styles.name}>{userName || 'Cliente'}</Text></Text>
+            <Text style={styles.welcome}>
+              Olá, <Text style={styles.name}>{userName || 'Cliente'}</Text>
+            </Text>
             <Text style={styles.sub}>Acompanhe o status e a execução dos seus serviços em tempo real.</Text>
           </View>
           <View style={{ flexDirection: 'column', gap: 5 }}>
@@ -347,7 +375,14 @@ export default function DashboardCliente() {
             <Ionicons name="search" size={16} color="#a0aec0" style={styles.searchIcon} />
             <TextInput style={styles.searchInput} placeholder="Filtrar por título..." placeholderTextColor="#a0aec0" value={buscaTexto} onChangeText={setBuscaTexto} />
           </View>
-          <TouchableOpacity style={styles.btnRefresh} onPress={() => { buscarMeusPedidos(); buscarAvaliacoes(); }} disabled={loading}>
+          <TouchableOpacity
+            style={styles.btnRefresh}
+            onPress={() => {
+              buscarMeusPedidos();
+              buscarAvaliacoes();
+            }}
+            disabled={loading}
+          >
             <Ionicons name="refresh" size={20} color={loading ? '#a0aec0' : '#0066ff'} />
           </TouchableOpacity>
         </View>
@@ -364,6 +399,9 @@ export default function DashboardCliente() {
           pedidosFiltrados.map((item: any) => {
             const statusInfo = getStatusPill(item.demandStatus);
             const notaAvaliacao = avaliacoes[item.id];
+            const qtdNaoLidas = naoLidas[item.id] ?? 0;
+            const podeConversar = contatoLiberado(item.demandStatus);
+
             return (
               <TouchableOpacity
                 key={item.id.toString()}
@@ -373,25 +411,63 @@ export default function DashboardCliente() {
               >
                 <View style={styles.rowTop}>
                   <Text style={styles.orderTitle} numberOfLines={1}>{item.title}</Text>
-                  <View style={[styles.pillBase, statusInfo.style]}><Text style={styles.pillText}>{statusInfo.text}</Text></View>
+                  <View style={[styles.pillBase, statusInfo.style]}>
+                    <Text style={styles.pillText}>{statusInfo.text}</Text>
+                  </View>
                 </View>
                 {item.professionalId?.name && (
-                  <Text style={styles.orderMeta}><Ionicons name="person-outline" size={12} color="#666" /> {item.professionalId.name}{item.professionalId.phone && `  •  ${item.professionalId.phone}`}</Text>
+                  <Text style={styles.orderMeta}>
+                    <Ionicons name="person-outline" size={12} color="#666" /> {item.professionalId.name}
+                    {item.professionalId.phone && `  •  ${item.professionalId.phone}`}
+                  </Text>
                 )}
                 <Text style={styles.orderDesc} numberOfLines={2}>{item.description}</Text>
                 <DemandInfoBadges demanda={item} />
                 <DemandFotos demanda={item} modo="indicador" />
                 <View style={styles.rowFooter}>
                   <Text style={styles.viewMore}>Ver mais detalhes</Text>
-                  {String(item.demandStatus).toUpperCase() === 'FECHADO' && (
-                    notaAvaliacao != null ? (
-                      <View style={styles.avaliadoContainer}>{renderStars(notaAvaliacao, 12)}<Text style={styles.avaliadoText}>Avaliado</Text></View>
-                    ) : (
-                      <TouchableOpacity style={styles.btnAvaliar} onPress={() => setPedidoParaAvaliar(item)}>
-                        <Ionicons name="star" size={14} color="#f59f00" /><Text style={styles.btnAvaliarText}>Avaliar Serviço</Text>
+
+                  <View style={styles.footerActions}>
+                    {podeConversar && (
+                      <TouchableOpacity
+                        style={styles.btnChat}
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          setChatDemanda(item);
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Ionicons name="chatbubble-ellipses-outline" size={14} color="#0066ff" />
+                        <Text style={styles.btnChatText}>Conversar</Text>
+                        {qtdNaoLidas > 0 && (
+                          <View style={styles.badgeNaoLidas}>
+                            <Text style={styles.badgeNaoLidasText}>
+                              {qtdNaoLidas > 99 ? '99+' : qtdNaoLidas}
+                            </Text>
+                          </View>
+                        )}
                       </TouchableOpacity>
-                    )
-                  )}
+                    )}
+
+                    {String(item.demandStatus).toUpperCase() === 'FECHADO' &&
+                      (notaAvaliacao != null ? (
+                        <View style={styles.avaliadoContainer}>
+                          {renderStars(notaAvaliacao, 12)}
+                          <Text style={styles.avaliadoText}>Avaliado</Text>
+                        </View>
+                      ) : (
+                        <TouchableOpacity
+                          style={styles.btnAvaliar}
+                          onPress={(e) => {
+                            e.stopPropagation?.();
+                            setPedidoParaAvaliar(item);
+                          }}
+                        >
+                          <Ionicons name="star" size={14} color="#f59f00" />
+                          <Text style={styles.btnAvaliarText}>Avaliar Serviço</Text>
+                        </TouchableOpacity>
+                      ))}
+                  </View>
                 </View>
               </TouchableOpacity>
             );
@@ -404,10 +480,16 @@ export default function DashboardCliente() {
           <View style={styles.modalSheet}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Avaliar Prestador de Serviço</Text>
-              <TouchableOpacity onPress={() => setPedidoParaAvaliar(null)}><Ionicons name="close" size={24} color="#666" /></TouchableOpacity>
+              <TouchableOpacity onPress={() => setPedidoParaAvaliar(null)}>
+                <Ionicons name="close" size={24} color="#666" />
+              </TouchableOpacity>
             </View>
             <ScrollView style={styles.modalBody}>
-              <Text style={styles.introText}>Conte-nos como foi a sua experiência com o profissional <Text style={{ fontWeight: '600' }}>{pedidoParaAvaliar?.professionalId?.name || 'parceiro'}</Text> no serviço <Text style={{ fontStyle: 'italic' }}>"{pedidoParaAvaliar?.title}"</Text>.</Text>
+              <Text style={styles.introText}>
+                Conte-nos como foi a sua experiência com o profissional{' '}
+                <Text style={{ fontWeight: '600' }}>{pedidoParaAvaliar?.professionalId?.name || 'parceiro'}</Text> no serviço{' '}
+                <Text style={{ fontStyle: 'italic' }}>"{pedidoParaAvaliar?.title}"</Text>.
+              </Text>
               <Text style={styles.detailLabel}>SUA NOTA</Text>
               <View style={styles.starsRowLarge}>
                 {[1, 2, 3, 4, 5].map(num => (
@@ -416,11 +498,22 @@ export default function DashboardCliente() {
                   </TouchableOpacity>
                 ))}
               </View>
-              <Text style={styles.ratingQualifier}>{estrelas === 5 ? 'Excelente!' : estrelas === 4 ? 'Muito Bom' : estrelas === 3 ? 'Regular' : estrelas === 2 ? 'Ruim' : 'Muito Ruim'}</Text>
+              <Text style={styles.ratingQualifier}>
+                {estrelas === 5 ? 'Excelente!' : estrelas === 4 ? 'Muito Bom' : estrelas === 3 ? 'Regular' : estrelas === 2 ? 'Ruim' : 'Muito Ruim'}
+              </Text>
               <Text style={styles.detailLabel}>COMENTÁRIO / CRÍTICA</Text>
-              <TextInput style={styles.textArea} multiline placeholder="Deixe o seu feedback detalhado aqui..." value={comentario} onChangeText={setComentario} textAlignVertical="top" />
+              <TextInput
+                style={styles.textArea}
+                multiline
+                placeholder="Deixe o seu feedback detalhado aqui..."
+                value={comentario}
+                onChangeText={setComentario}
+                textAlignVertical="top"
+              />
               <TouchableOpacity style={styles.checkboxRow} onPress={() => setAnonimo(!anonimo)}>
-                <View style={[styles.checkbox, anonimo && styles.checkboxChecked]}>{anonimo && <Ionicons name="checkmark" size={16} color="#fff" />}</View>
+                <View style={[styles.checkbox, anonimo && styles.checkboxChecked]}>
+                  {anonimo && <Ionicons name="checkmark" size={16} color="#fff" />}
+                </View>
                 <Text style={styles.checkboxLabel}>Enviar esta avaliação de forma anônima</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.btnSubmitRating, enviandoAvaliacao && styles.btnDisabled]} onPress={enviarAvaliacaoSistema} disabled={enviandoAvaliacao}>
@@ -430,6 +523,15 @@ export default function DashboardCliente() {
           </View>
         </TouchableOpacity>
       </Modal>
+
+      <DemandChatModal
+        visivel={Boolean(chatDemanda)}
+        demanda={chatDemanda}
+        usuarioId={usuarioId}
+        nomeOutraParte={obterNomeOutraParte(chatDemanda, 'CLIENT')}
+        onClose={() => setChatDemanda(null)}
+        onLidas={marcarLidas}
+      />
     </View>
   );
 }
@@ -473,8 +575,13 @@ const styles = StyleSheet.create({
   pillText: { fontSize: 11, fontWeight: '600', color: '#333' },
   orderMeta: { fontSize: 12, color: '#4a5568', marginBottom: 4 },
   orderDesc: { fontSize: 13, color: '#4a5568', lineHeight: 18, marginBottom: 6 },
-  rowFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#f1f5f9', paddingTop: 10 },
+  rowFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#f1f5f9', paddingTop: 10, marginTop: 8, gap: 8, flexWrap: 'wrap' },
+  footerActions: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   viewMore: { fontSize: 12, color: '#0066ff', fontWeight: '600' },
+  btnChat: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#eff6ff', borderWidth: 1, borderColor: '#bfdbfe', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 50, gap: 5 },
+  btnChatText: { fontSize: 12, color: '#0066ff', fontWeight: '700' },
+  badgeNaoLidas: { minWidth: 18, height: 18, borderRadius: 9, backgroundColor: '#ef4444', paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center' },
+  badgeNaoLidasText: { color: '#fff', fontSize: 10, fontWeight: '800' },
   avaliadoContainer: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   starsRow: { flexDirection: 'row', gap: 2 },
   avaliadoText: { fontSize: 12, fontWeight: '700', color: '#2b8a3e' },

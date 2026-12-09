@@ -15,6 +15,13 @@ import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 import api from '../../services/api';
 import { getUserId, logout } from '../../services/auth';
+import {
+  contatoLiberado,
+  DemandaChatResumo,
+  obterNomeOutraParte,
+} from '../../chat/demandChatTypes';
+import { useDemandChatNotificacoes } from '../../chat/useDemandChatNotificacoes';
+import { DemandChatModal } from '../../components/DemandChatModal';
 
 const INTERVALO_REFRESH = 30_000;
 
@@ -45,9 +52,17 @@ export default function DashboardProfissional() {
   const [buscaTexto, setBuscaTexto] = useState('');
   const [dadosPerfil, setDadosPerfil] = useState<any>(null);
   const [userName, setUserName] = useState('Profissional');
+  const [usuarioId, setUsuarioId] = useState<number | null>(null);
+  const [chatDemanda, setChatDemanda] = useState<DemandaChatResumo | null>(null);
+
   const userIdRef = useRef<number | null>(null);
   const refreshIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const { naoLidas, marcarLidas, sincronizarComDemandas } = useDemandChatNotificacoes(
+    usuarioId,
+    chatDemanda?.id
+  );
 
   const buscarPedidos = async (silencioso = false) => {
     if (!userIdRef.current) return null;
@@ -61,6 +76,7 @@ export default function DashboardProfissional() {
         })
         .sort((a: any, b: any) => (b.id || 0) - (a.id || 0));
       setPedidos(meusPedidos);
+      sincronizarComDemandas(meusPedidos);
 
       const resPerfil = await api.get(`/api/user/${userIdRef.current}`);
       setDadosPerfil(resPerfil.data);
@@ -86,7 +102,9 @@ export default function DashboardProfissional() {
     useCallback(() => {
       (async () => {
         const userId = await getUserId();
-        userIdRef.current = Number(userId);
+        const uid = userId ? Number(userId) : null;
+        userIdRef.current = uid;
+        setUsuarioId(uid);
         await buscarPedidos();
       })();
       return () => { };
@@ -94,15 +112,19 @@ export default function DashboardProfissional() {
   );
 
   useEffect(() => {
-    if (!userIdRef.current) return;
+    if (!usuarioId) return;
     refreshIntervalRef.current = setInterval(() => buscarPedidos(true), INTERVALO_REFRESH);
-    return () => { if (refreshIntervalRef.current) clearInterval(refreshIntervalRef.current); };
-  }, []);
+    return () => {
+      if (refreshIntervalRef.current) clearInterval(refreshIntervalRef.current);
+    };
+  }, [usuarioId]);
 
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => { }, 300);
-    return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
   }, [buscaTexto]);
 
   const pedidosFiltrados = pedidos.filter(p => {
@@ -181,13 +203,17 @@ export default function DashboardProfissional() {
       return (
         <View style={styles.fotoIndicatorRow}>
           <Ionicons name="images-outline" size={14} color="#3b82f6" />
-          <Text style={styles.fotoIndicatorText}>{fotos.length} foto{fotos.length > 1 ? 's' : ''}</Text>
+          <Text style={styles.fotoIndicatorText}>
+            {fotos.length} foto{fotos.length > 1 ? 's' : ''}
+          </Text>
         </View>
       );
     }
     return (
       <View style={styles.fotoGaleria}>
-        <Text style={styles.fotoGaleriaTitulo}><Ionicons name="images-outline" size={14} color="#3b82f6" /> Fotos anexadas ({fotos.length})</Text>
+        <Text style={styles.fotoGaleriaTitulo}>
+          <Ionicons name="images-outline" size={14} color="#3b82f6" /> Fotos anexadas ({fotos.length})
+        </Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.fotoScroll}>
           {fotos.map((url: string, idx: number) => (
             <Image key={idx} source={{ uri: url }} style={styles.fotoImage} resizeMode="cover" />
@@ -207,49 +233,62 @@ export default function DashboardProfissional() {
         <View style={styles.banner}>
           <View style={styles.bannerTextContainer}>
             <Text style={styles.welcome}>Painel de Controle</Text>
-            <Text style={styles.sub}>Olá, <Text style={styles.name}>{userName || 'Profissional'}</Text>. Veja como está sua agenda.</Text>
+            <Text style={styles.sub}>
+              Olá, <Text style={styles.name}>{userName || 'Profissional'}</Text>. Veja como está sua agenda.
+            </Text>
             {dadosPerfil && (
               <View>
                 <View style={styles.reputacaoContainer}>
                   <Ionicons
                     name="star"
                     size={16}
-                    color={dadosPerfil.rating ? "#ffc107" : "#ccc"}
+                    color={dadosPerfil.rating ? '#ffc107' : '#ccc'}
                   />
                   <Text style={styles.reputacaoText}>
-                    Sua Reputação:{" "}
+                    Sua Reputação:{' '}
                     {dadosPerfil.rating != null
                       ? Number(dadosPerfil.rating).toFixed(1)
-                      : "Sem avaliação"}
+                      : 'Sem avaliação'}
                   </Text>
                 </View>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 5 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 5 }}>
                   {dadosPerfil.verified && (
-                    <View style={{
-                      flexDirection: "row", gap: 4, backgroundColor: "#EAF3FF", padding: 6, alignItems: "center", borderRadius: 10, justifyContent: "center", margin: 3
-                    }}>
-                      <Text style={{ color: "#2563eb", fontWeight: "bold", fontSize: 13 }}>{dadosPerfil.activePlanName || "Verificado"}</Text>
-                      <Ionicons
-                        name="checkmark-circle"
-                        size={13}
-                        color="#2563eb"
-                      />
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        gap: 4,
+                        backgroundColor: '#EAF3FF',
+                        padding: 6,
+                        alignItems: 'center',
+                        borderRadius: 10,
+                        justifyContent: 'center',
+                        margin: 3,
+                      }}
+                    >
+                      <Text style={{ color: '#2563eb', fontWeight: 'bold', fontSize: 13 }}>
+                        {dadosPerfil.activePlanName || 'Verificado'}
+                      </Text>
+                      <Ionicons name="checkmark-circle" size={13} color="#2563eb" />
                     </View>
                   )}
-                  <View style={{ backgroundColor: "#000", padding: 6, borderRadius: 10, alignItems: "center", justifyContent: "center", margin: 3 }}>
+                  <View
+                    style={{
+                      backgroundColor: '#000',
+                      padding: 6,
+                      borderRadius: 10,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      margin: 3,
+                    }}
+                  >
                     <TouchableOpacity
-                      onPress={() => navigation.navigate("Planos")}
-                      style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+                      onPress={() => navigation.navigate('Planos')}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
                     >
-                      <Ionicons
-                        name="diamond"
-                        size={13}
-                        color="#fff"
-                      />
-                      <Text style={{ color: "#fff", fontWeight: "bold", fontSize: 13 }}>
-                        {dadosPerfil.verified ? "Gerenciar plano" : "Ver planos"}
+                      <Ionicons name="diamond" size={13} color="#fff" />
+                      <Text style={{ color: '#fff', fontWeight: 'bold', fontSize: 13 }}>
+                        {dadosPerfil.verified ? 'Gerenciar plano' : 'Ver planos'}
                       </Text>
-
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -323,6 +362,9 @@ export default function DashboardProfissional() {
         ) : (
           pedidosFiltrados.map((item: any) => {
             const statusInfo = getStatusPill(item.demandStatus);
+            const qtdNaoLidas = naoLidas[item.id] ?? 0;
+            const podeConversar = contatoLiberado(item.demandStatus);
+
             return (
               <TouchableOpacity
                 key={item.id.toString()}
@@ -335,15 +377,51 @@ export default function DashboardProfissional() {
                     <Text style={styles.pillText}>{statusInfo.text}</Text>
                   </View>
                   <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
-                  <Text style={styles.clientName}><Ionicons name="person-outline" size={13} color="#3b82f6" /> {item.clientId?.name || 'Cliente'}</Text>
+                  <Text style={styles.clientName}>
+                    <Ionicons name="person-outline" size={13} color="#3b82f6" /> {item.clientId?.name || 'Cliente'}
+                  </Text>
                   <DemandInfoBadges demanda={item} />
                   <DemandFotos demanda={item} modo="indicador" />
+
+                  <View style={styles.cardFooter}>
+                    <Text style={styles.viewMore}>Ver mais detalhes</Text>
+
+                    {podeConversar && (
+                      <TouchableOpacity
+                        style={styles.btnChat}
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          setChatDemanda(item);
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Ionicons name="chatbubble-ellipses-outline" size={14} color="#0066ff" />
+                        <Text style={styles.btnChatText}>Conversar</Text>
+                        {qtdNaoLidas > 0 && (
+                          <View style={styles.badgeNaoLidas}>
+                            <Text style={styles.badgeNaoLidasText}>
+                              {qtdNaoLidas > 99 ? '99+' : qtdNaoLidas}
+                            </Text>
+                          </View>
+                        )}
+                      </TouchableOpacity>
+                    )}
+                  </View>
                 </View>
               </TouchableOpacity>
             );
           })
         )}
       </ScrollView>
+
+      <DemandChatModal
+        visivel={Boolean(chatDemanda)}
+        demanda={chatDemanda}
+        usuarioId={usuarioId}
+        nomeOutraParte={obterNomeOutraParte(chatDemanda, 'PROFESSIONAL')}
+        onClose={() => setChatDemanda(null)}
+        onLidas={marcarLidas}
+      />
     </View>
   );
 }
@@ -385,6 +463,12 @@ const styles = StyleSheet.create({
   pillText: { fontSize: 11, fontWeight: '700', color: '#333' },
   cardTitle: { fontSize: 16, fontWeight: '700', color: '#0f172a', marginBottom: 8 },
   clientName: { fontSize: 13, color: '#64748b', marginBottom: 8 },
+  cardFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#f1f5f9', paddingTop: 10, marginTop: 10, gap: 8 },
+  viewMore: { fontSize: 12, color: '#0066ff', fontWeight: '600' },
+  btnChat: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#eff6ff', borderWidth: 1, borderColor: '#bfdbfe', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 50, gap: 5 },
+  btnChatText: { fontSize: 12, color: '#0066ff', fontWeight: '700' },
+  badgeNaoLidas: { minWidth: 18, height: 18, borderRadius: 9, backgroundColor: '#ef4444', paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center' },
+  badgeNaoLidasText: { color: '#fff', fontSize: 10, fontWeight: '800' },
   infoBadgesContainer: { gap: 8, marginTop: 8 },
   categoryTag: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#eff6ff', paddingVertical: 3, paddingHorizontal: 10, borderRadius: 50, alignSelf: 'flex-start' },
   categoryTagText: { fontSize: 11, fontWeight: '700', color: '#2563eb', letterSpacing: 0.3 },
