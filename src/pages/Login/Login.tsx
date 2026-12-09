@@ -109,7 +109,7 @@ export default function Login() {
 
           <TouchableOpacity
             style={[styles.btnSubmit, isLoading && { opacity: 0.7 }]}
-            onPress={handleSubmit(onSubmit)}
+            onPress={() => handleSubmit(onSubmit)()}
             disabled={isLoading}
           >
             <Text style={styles.btnSubmitText}>

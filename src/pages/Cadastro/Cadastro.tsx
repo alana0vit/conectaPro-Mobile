@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -11,9 +11,9 @@ import {
   ActivityIndicator,
   TextInput as RNTextInput,
   FlatList,
-  SafeAreaView,
   Image,
 } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useForm, Controller } from 'react-hook-form';
 import { MaskedTextInput } from 'react-native-mask-text';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,16 +21,37 @@ import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../navigation/types';
 import Toast from 'react-native-toast-message';
+import axios, { AxiosError } from 'axios';
 import api from '../../services/api';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import * as ImagePicker from 'expo-image-picker';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+
+type RawDateTimePickerProps = React.ComponentProps<typeof DateTimePicker>;
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+type CleanDateTimePickerProps = DistributiveOmit<RawDateTimePickerProps, 'onChange'> & {
+  onChange?: (event: DateTimePickerEvent, date?: Date) => void;
+};
+
+const CleanDateTimePicker: React.FC<CleanDateTimePickerProps> = (props) => (
+  <DateTimePicker {...(props as RawDateTimePickerProps)} />
+);
 
 const ESTADOS = [
   'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO',
   'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI',
   'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO',
 ];
+
+interface CategoriaItem {
+  id: number;
+  name: string;
+}
+
+interface FotoUploadAsset {
+  uri: string;
+  name: string;
+  type: string;
+}
 
 interface CadastroFormData {
   nome: string;
@@ -55,7 +76,6 @@ type TipoPerfil = 'CLIENTE' | 'PROFISSIONAL' | null;
 
 export default function Cadastro() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const [categorias, setCategorias] = useState<any[]>([]);
   const [step, setStep] = useState<'escolha' | 'formulario'>('escolha');
   const [tipoSelecionado, setTipoSelecionado] = useState<TipoPerfil>(null);
   const [mostrarSenha, setMostrarSenha] = useState(false);
@@ -67,10 +87,19 @@ export default function Cadastro() {
   const [modalCategoriaVisible, setModalCategoriaVisible] = useState(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
 
-  const [fotoFile, setFotoFile] = useState<any>(null);
+  const insets = useSafeAreaInsets();
+  const [categorias, setCategorias] = useState<CategoriaItem[]>([]);
+  const [fotoFile, setFotoFile] = useState<FotoUploadAsset | null>(null);
   const [fotoPreview, setFotoPreview] = useState<string | null>(null);
+  const redirectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const { control, handleSubmit, watch, setValue, formState: { errors } } = useForm<CadastroFormData>({
+  const {
+    control,
+    handleSubmit,
+    watch,
+    setValue,
+    formState: { errors },
+  } = useForm<CadastroFormData>({
     defaultValues: {
       aceiteTermos: false,
     },
@@ -89,6 +118,14 @@ export default function Cadastro() {
     return `${day}/${month}/${year}`;
   };
 
+  useEffect(() => {
+    return () => {
+      if (redirectTimeoutRef.current) {
+        clearTimeout(redirectTimeoutRef.current);
+      }
+    };
+  }, []);
+
   const parseDate = (str: string): Date => {
     if (!str) return new Date();
     const parts = str.split('/');
@@ -96,15 +133,21 @@ export default function Cadastro() {
     const day = parseInt(parts[0], 10);
     const month = parseInt(parts[1], 10) - 1;
     const year = parseInt(parts[2], 10);
-    return new Date(year, month, day);
+    const parsed = new Date(year, month, day);
+    return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
   };
 
-  const onDateChange = (event: any, selectedDate?: Date) => {
-    setShowDatePicker(Platform.OS === 'ios');
-    if (selectedDate) {
+  const handleDateChange = (event: DateTimePickerEvent, selectedDate?: Date) => {
+    if (Platform.OS === 'android') {
+      setShowDatePicker(false);
+    }
+    if (event.type === 'dismissed') {
+      setShowDatePicker(false);
+      return;
+    }
+    if (selectedDate && !Number.isNaN(selectedDate.getTime())) {
       setValue('birthDate', formatDate(selectedDate), { shouldValidate: true });
     }
-    setShowDatePicker(false);
   };
 
   const buscarEnderecoPorCep = async (cep: string) => {
@@ -127,15 +170,21 @@ export default function Cadastro() {
   };
 
   useEffect(() => {
+    const controller = new AbortController();
     const buscarCategorias = async () => {
       try {
-        const res = await api.get('/api/category');
-        setCategorias(res.data);
+        const res = await api.get<CategoriaItem[]>('/api/category', {
+          signal: controller.signal,
+        });
+        setCategorias(res.data || []);
       } catch (error) {
-        console.error('Erro ao carregar categorias', error);
+        if (!axios.isCancel(error)) {
+          console.error('Erro ao carregar categorias', error);
+        }
       }
     };
     buscarCategorias();
+    return () => controller.abort();
   }, []);
 
   const selecionarFoto = async () => {
@@ -175,20 +224,18 @@ export default function Cadastro() {
       const telefoneLimpo = data.telefone.replace(/\D/g, '');
       const cepLimpo = data.cep.replace(/\D/g, '');
 
-      const dataFormatada = data.birthDate;
-
-      const payload: any = {
+      const payload = {
         name: data.nome,
         email: data.email,
         password: data.senha,
-        birthDate: dataFormatada,
+        birthDate: data.birthDate,
         phone: telefoneLimpo,
         userType: tipoSelecionado === 'CLIENTE' ? 'CLIENT' : 'PROFESSIONAL',
         registryId: documentoLimpo,
         companyName: tipoSelecionado === 'PROFISSIONAL' ? data.companyName?.trim() || null : null,
         categoriesIds:
           tipoSelecionado === 'PROFISSIONAL' && data.categoria
-            ? [parseInt(data.categoria)]
+            ? [parseInt(data.categoria, 10)]
             : [],
         address: {
           street: data.logradouro,
@@ -200,39 +247,51 @@ export default function Cadastro() {
         },
       };
 
-      const response = await api.post('/api/user', payload);
+      const response = await api.post<{ id?: number }>('/api/user', payload);
 
       if (fotoFile && response.data?.id) {
         try {
-          const loginRes = await api.post('/auth/login', {
+          const loginRes = await api.post<{ token?: string }>('/auth/login', {
             email: data.email,
             password: data.senha,
           });
 
           if (loginRes.data?.token) {
             const formData = new FormData();
-            formData.append('foto', fotoFile as any);
+            formData.append('foto', {
+              uri: fotoFile.uri,
+              name: fotoFile.name,
+              type: fotoFile.type,
+            } as unknown as Blob);
 
             await api.post(`/api/user/${response.data.id}/photo`, formData, {
               headers: {
-                'Content-Type': 'multipart/form-data',
+                'Content-Type': undefined,
                 Authorization: `Bearer ${loginRes.data.token}`,
               },
+              transformRequest: (form) => form,
             });
           }
         } catch (fotoErr) {
           console.error('Erro ao enviar foto:', fotoErr);
+          Toast.show({
+            type: 'info',
+            text1: 'Conta criada, mas não foi possível enviar a foto agora.',
+          });
         }
       }
 
+      setIsSubmitting(false);
       setModalSucessoVisible(true);
-      setTimeout(() => {
+      redirectTimeoutRef.current = setTimeout(() => {
         setModalSucessoVisible(false);
         navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
       }, 3000);
-    } catch (error: any) {
+    } catch (error: unknown) {
       setIsSubmitting(false);
-      const mensagem = error.response?.data?.message || 'Erro ao cadastrar. Verifique os dados.';
+      const axiosErr = error as AxiosError<{ message?: string }>;
+      const mensagem =
+        axiosErr.response?.data?.message || 'Erro ao cadastrar. Verifique os dados.';
       Toast.show({ type: 'error', text1: mensagem });
     }
   };
@@ -277,15 +336,27 @@ export default function Cadastro() {
             </Text>
           </TouchableOpacity>
           {showDatePicker && (
-            <DateTimePicker
-              value={parseDate(value)}
-              mode="date"
-              display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-              minimumDate={minDate}
-              maximumDate={today}
-              onChange={onDateChange}
-              locale="pt-BR"
-            />
+            <View>
+              <CleanDateTimePicker
+                value={parseDate(value)}
+                mode="date"
+                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                minimumDate={minDate}
+                maximumDate={today}
+                onChange={handleDateChange}
+                locale="pt-BR"
+              />
+              {Platform.OS === 'ios' && (
+                <TouchableOpacity
+                  style={{ alignSelf: 'flex-end', paddingVertical: 6, paddingHorizontal: 10 }}
+                  onPress={() => setShowDatePicker(false)}
+                >
+                  <Text style={{ color: '#007bff', fontWeight: '600', fontSize: 13 }}>
+                    Concluir
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
           )}
           {errors.birthDate && <Text style={styles.errorText}>{errors.birthDate.message}</Text>}
         </View>
@@ -323,7 +394,10 @@ export default function Cadastro() {
   }
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView
+      style={{ flex: 1 }}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
       <ScrollView contentContainerStyle={styles.formContainer} keyboardShouldPersistTaps="handled">
         <TouchableOpacity style={styles.btnVoltar} onPress={() => setStep('escolha')}>
           <Ionicons name="arrow-back" size={18} color="#007bff" />
@@ -631,7 +705,7 @@ export default function Cadastro() {
                               renderItem(
                                 item.name,
                                 value,
-                                (val) => onChange(item.id.toString()),
+                                () => onChange(item.id.toString()),
                                 () => setModalCategoriaVisible(false)
                               )
                             }
@@ -816,26 +890,25 @@ export default function Cadastro() {
             control={control}
             rules={{ required: 'Você precisa aceitar os termos de uso' }}
             render={({ field: { onChange, value } }) => (
-              <TouchableOpacity
-                style={styles.checkboxGroup}
-                onPress={() => onChange(!value)}
-              >
-                <View style={[styles.checkbox, value && styles.checkboxChecked]}>
+              <View style={styles.checkboxGroup}>
+                <TouchableOpacity
+                  style={[styles.checkbox, value && styles.checkboxChecked]}
+                  onPress={() => onChange(!value)}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: Boolean(value) }}
+                >
                   {value && <Ionicons name="checkmark" size={16} color="#fff" />}
-                </View>
-                <Text style={styles.checkboxLabel}>
+                </TouchableOpacity>
+                <Text style={styles.checkboxLabel} onPress={() => onChange(!value)}>
                   Eu li e aceito os{' '}
                   <Text
                     style={styles.link}
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      navigation.navigate('TermosDeUso');
-                    }}
+                    onPress={() => navigation.navigate('TermosDeUso')}
                   >
                     Termos de Uso
                   </Text>
                 </Text>
-              </TouchableOpacity>
+              </View>
             )}
             name="aceiteTermos"
           />
@@ -848,8 +921,14 @@ export default function Cadastro() {
         </View>
 
         <TouchableOpacity
-          style={[styles.btnSubmit, isSubmitting && styles.btnDisabled]}
-          onPress={handleSubmit(onSubmit)}
+          style={[
+            styles.btnSubmit,
+            isSubmitting && styles.btnDisabled,
+            { marginBottom: Math.max(insets.bottom, 12) },
+          ]}
+          onPress={() => {
+            void handleSubmit(onSubmit)();
+          }}
           disabled={isSubmitting}
         >
           {isSubmitting ? (
