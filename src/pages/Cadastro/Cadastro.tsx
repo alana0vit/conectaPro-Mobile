@@ -74,6 +74,37 @@ interface CadastroFormData {
 
 type TipoPerfil = 'CLIENTE' | 'PROFISSIONAL' | null;
 
+interface LoginCadastroResponse {
+  id?: number;
+  token?: string;
+  user?: { id?: number };
+}
+
+interface CadastroResponse {
+  id?: number;
+  user?: { id?: number };
+  userId?: number;
+}
+
+const extrairUserIdDoToken = (token: string): number | undefined => {
+  try {
+    const payloadBase64Url = token.split('.')[1];
+    if (!payloadBase64Url) return undefined;
+    const base64 = payloadBase64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const pad = base64.length % 4;
+    const base64Padded = pad ? base64 + '='.repeat(4 - pad) : base64;
+    const claims = JSON.parse(atob(base64Padded)) as {
+      id?: number | string;
+      userId?: number | string;
+      sub?: number | string;
+    };
+    const candidato = Number(claims.id ?? claims.userId ?? claims.sub);
+    return Number.isFinite(candidato) && candidato > 0 ? candidato : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 export default function Cadastro() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [step, setStep] = useState<'escolha' | 'formulario'>('escolha');
@@ -203,11 +234,15 @@ export default function Cadastro() {
 
     if (!result.canceled && result.assets?.length > 0) {
       const asset = result.assets[0];
+      const mimeNormalizado =
+        asset.mimeType && asset.mimeType.includes('/') ? asset.mimeType : 'image/jpeg';
+      const extensao = mimeNormalizado.split('/')[1] || 'jpg';
+
       setFotoPreview(asset.uri);
       setFotoFile({
         uri: asset.uri,
-        name: asset.fileName || 'foto.jpg',
-        type: asset.mimeType || 'image/jpeg',
+        name: asset.fileName || `perfil_${Date.now()}.${extensao}`,
+        type: mimeNormalizado,
       });
     }
   };
@@ -247,16 +282,25 @@ export default function Cadastro() {
         },
       };
 
-      const response = await api.post<{ id?: number }>('/api/user', payload);
+      const response = await api.post<CadastroResponse>('/api/user', payload);
 
-      if (fotoFile && response.data?.id) {
+      if (fotoFile) {
         try {
-          const loginRes = await api.post<{ token?: string }>('/auth/login', {
+          const loginRes = await api.post<LoginCadastroResponse>('/auth/login', {
             email: data.email,
             password: data.senha,
           });
 
-          if (loginRes.data?.token) {
+          const token = loginRes.data?.token;
+          const userId =
+            loginRes.data?.id ??
+            loginRes.data?.user?.id ??
+            (token ? extrairUserIdDoToken(token) : undefined) ??
+            response.data?.user?.id ??
+            response.data?.userId ??
+            response.data?.id;
+
+          if (token && userId) {
             const formData = new FormData();
             formData.append('foto', {
               uri: fotoFile.uri,
@@ -264,10 +308,10 @@ export default function Cadastro() {
               type: fotoFile.type,
             } as unknown as Blob);
 
-            await api.post(`/api/user/${response.data.id}/photo`, formData, {
+            await api.post(`/api/user/${userId}/photo`, formData, {
               headers: {
                 'Content-Type': undefined,
-                Authorization: `Bearer ${loginRes.data.token}`,
+                Authorization: `Bearer ${token}`,
               },
               transformRequest: (form) => form,
             });
