@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "conectaPRO",
-    "slug": "conectaPRO",
+    "slug": "conecta-pro",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/logoc.png",
@@ -14,7 +14,12 @@
         "foregroundImage": "./assets/logoc.png",
         "backgroundColor": "#ffffff"
       },
-      "package": "com.conectapro.app"
+      "package": "com.conectapro.app",
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "plugins": [
       [
@@ -30,14 +35,6 @@
         }
       ],
       [
-        "expo-build-properties",
-        {
-          "android": {
-            "usesCleartextTraffic": true
-          }
-        }
-      ],
-      [
         "expo-splash-screen",
         {
           "image": "./assets/fundo.png",
@@ -48,8 +45,13 @@
       "@react-native-community/datetimepicker",
       "expo-secure-store",
       "expo-status-bar",
-      "expo-font",
-      "expo-splash-screen"
-    ]
+      "expo-font"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "4629f6c4-7bab-48b2-9eb7-cfec4a7f3500"
+      }
+    },
+    "owner": "ifpe"
   }
 }

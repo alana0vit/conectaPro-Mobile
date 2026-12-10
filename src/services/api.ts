@@ -2,7 +2,8 @@ import axios from 'axios';
 import { getToken } from './auth';
 
 const api = axios.create({
-  baseURL: process.env.EXPO_PUBLIC_API_BASE_URL || 'http://localhost:8080',
+  baseURL: process.env.EXPO_PUBLIC_API_BASE_URL || 'https://backend-conectapro.onrender.com',
+  timeout: 60000,
 });
 
 // Rotas que NÃO devem receber Authorization: evita que um token
